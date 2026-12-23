@@ -39,8 +39,9 @@ void DEV_Digital_Write(UWORD Pin, UBYTE Value);
 void DEV_Delay_ms(UDOUBLE xms);
 
 // Buttons
-void DEV_Button_Init();
+int DEV_Button_Init(); // 0 on success, -1 if the buttons could not be set up
 int DEV_Button_WaitPress(int timeout_ms);
+int DEV_Button_WaitRelease(UWORD Pin, int timeout_ms); // 1 released, 0 still held at timeout, -1 error
 int DEV_Button_Read(UWORD Pin);
 
 void DEV_SPI_WriteByte(uint8_t Value);
