@@ -1,32 +1,19 @@
 #include "program.h"
 #include "lcd.h" // LCD power control
-#include <time.h> // Button hold timing
-#include <unistd.h> // usleep(), truncate()
+#include <unistd.h> // usleep() for debounce, truncate()
 #include <stdbool.h> // Booleans
 #include <stdlib.h> // system()
 
 #define DEBOUNCE_US 15000
 #define HOLD_MS 500
 
+// True if the button is still held HOLD_MS after this call. Waits for the release edge instead of polling.
 static bool buttonHold(UWORD pin) {
-    struct timespec start, now;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-
-    while (DEV_Button_Read(pin) == 0) {
-        clock_gettime(CLOCK_MONOTONIC, &now);
-
-        long ms = ((now.tv_sec - start.tv_sec) * 1000) + ((now.tv_nsec - start.tv_nsec) / 1000000);
-        if (ms >= HOLD_MS) { return true; };
-
-        usleep(5000); // 5ms
-    };
-    return false;
+    return DEV_Button_WaitRelease(pin, HOLD_MS) == 0;
 };
 
 static void waitForRelease(UWORD pin) {
-    while (DEV_Button_Read(pin) == 0) {
-        usleep(10000); // 10ms
-    };
+    DEV_Button_WaitRelease(pin, -1);
 };
 
 static void handlePress(UWORD pin) {
@@ -63,7 +50,10 @@ static void handlePress(UWORD pin) {
 };
 
 void buttonHandler() {
-    DEV_Button_Init();
+    if (DEV_Button_Init() != 0) { // Without button events the loop below would spin at full CPU
+        printf("buttonHandler: buttons unavailable, exiting\n");
+        exit(1);
+    };
 
     for (;;) {
         int pin = DEV_Button_WaitPress(-1);

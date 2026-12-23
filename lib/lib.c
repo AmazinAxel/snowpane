@@ -3,6 +3,7 @@
 #include <fcntl.h> // spi open
 #include <errno.h> // errno
 #include <string.h> // strerror()
+#include <time.h> // clock_gettime() for release-wait deadlines
 
 #define GPIO_CHIP "/dev/gpiochip0"
 #define CONSUMER  "homelabDisplay"
@@ -21,6 +22,10 @@ static const unsigned int output_offsets[] = { LCD_RST, LCD_DC, LCD_BL };
 static const unsigned int button_offsets[] = { KEY_PRESS_PIN, KEY1_PIN, KEY2_PIN, KEY3_PIN };
 #define BUTTON_COUNT ((size_t)(sizeof(button_offsets) / sizeof(button_offsets[0])))
 #define EVENT_BUF_CAP 8
+
+// A press on another button that arrived while DEV_Button_WaitRelease() was waiting.
+// It is handed out by the next DEV_Button_WaitPress() call so it is not lost.
+static int pending_press = -1;
 
 void DEV_Digital_Write(UWORD Pin, UBYTE Value) {
     if (Pin == LCD_CS) {
@@ -47,7 +52,7 @@ int DEV_Button_Read(UWORD Pin) {
     return (value == GPIOD_LINE_VALUE_INACTIVE) ? 0 : 1;
 };
 
-void DEV_Button_Init() {
+int DEV_Button_Init() {
     struct gpiod_line_settings *settings = gpiod_line_settings_new();
     struct gpiod_line_config *line_cfg = gpiod_line_config_new();
     struct gpiod_request_config *req_cfg = gpiod_request_config_new();
@@ -88,9 +93,16 @@ cleanup:
     if (req_cfg) gpiod_request_config_free(req_cfg);
     if (line_cfg) gpiod_line_config_free(line_cfg);
     if (settings) gpiod_line_settings_free(settings);
+    return (button_request && event_buffer) ? 0 : -1;
 };
 
 int DEV_Button_WaitPress(int timeout_ms) {
+    if (pending_press >= 0) {
+        int pin = pending_press;
+        pending_press = -1;
+        return pin;
+    };
+
     if (!button_request || !event_buffer) {
         return -1;
     };
@@ -117,6 +129,70 @@ int DEV_Button_WaitPress(int timeout_ms) {
     };
 
     return -1; // only release edges this time
+};
+
+int DEV_Button_WaitRelease(UWORD Pin, int timeout_ms) {
+    if (!button_request || !event_buffer) {
+        return -1;
+    };
+
+    // The release edge may already have been read together with the press, so check the level first
+    if (DEV_Button_Read(Pin) != 0) {
+        return 1;
+    };
+
+    struct timespec deadline;
+    if (timeout_ms >= 0) {
+        clock_gettime(CLOCK_MONOTONIC, &deadline);
+        deadline.tv_sec += timeout_ms / 1000;
+        deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000;
+        if (deadline.tv_nsec >= 1000000000) {
+            deadline.tv_sec += 1;
+            deadline.tv_nsec -= 1000000000;
+        };
+    };
+
+    for (;;) { // Sleeps in the kernel until an edge arrives; loops only to skip other buttons' edges
+        int64_t timeout_ns = -1;
+        if (timeout_ms >= 0) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            timeout_ns = (int64_t)(deadline.tv_sec - now.tv_sec) * 1000000000 + (deadline.tv_nsec - now.tv_nsec);
+            if (timeout_ns <= 0) {
+                return 0; // still held
+            };
+        };
+
+        int ret = gpiod_line_request_wait_edge_events(button_request, timeout_ns);
+        if (ret == 0) {
+            return 0; // still held when the timeout ran out
+        };
+        if (ret < 0) {
+            return -1;
+        };
+
+        int read = gpiod_line_request_read_edge_events(button_request, event_buffer, EVENT_BUF_CAP);
+        if (read < 0) {
+            return -1;
+        };
+
+        for (int i = 0; i < read; i++) {
+            struct gpiod_edge_event *event = gpiod_edge_event_buffer_get_event(event_buffer, (unsigned long)i);
+            if (!event) {
+                continue;
+            };
+
+            unsigned int offset = gpiod_edge_event_get_line_offset(event);
+            enum gpiod_edge_event_type type = gpiod_edge_event_get_event_type(event);
+
+            if (offset == Pin && type == GPIOD_EDGE_EVENT_RISING_EDGE) {
+                return 1; // released
+            };
+            if (offset != Pin && type == GPIOD_EDGE_EVENT_FALLING_EDGE && pending_press < 0) {
+                pending_press = (int)offset; // keep it for the main loop
+            };
+        };
+    };
 };
 
 void DEV_Delay_ms(UDOUBLE xms) {
