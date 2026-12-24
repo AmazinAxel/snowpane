@@ -40,18 +40,11 @@ void Paint_NewImage(UWORD Width, UWORD Height, UWORD Color, UWORD Depth) {
 };
 
 void Paint_SetPixel(UWORD Xpoint, UWORD Ypoint, UWORD Color) {
-    if (Xpoint > Paint.Width || Ypoint > Paint.Height){
-        printf("Exceeding display boundaries\r\n");
+    if (Xpoint >= Paint.Width || Ypoint >= Paint.Height) // off screen: clipped
         return;
-    };
 
     UWORD X = Xpoint;
     UWORD Y = Ypoint;
-
-    if(X > Paint.WidthMemory || Y > Paint.HeightMemory){
-        printf("SetPixel: Exceeding display boundaries\r\n");
-        return;
-    };
 
     if (Paint.Depth == 1){
         UDOUBLE Addr = X / 8 + Y * Paint.WidthByte;
@@ -86,7 +79,7 @@ void Paint_ClearWindow(UWORD Xstart, UWORD Ystart, UWORD Xend, UWORD Yend, UWORD
 };
 
 void Paint_DrawPoint(UWORD Xpoint, UWORD Ypoint, UWORD Color, DOT_PIXEL Dot_Pixel, DOT_STYLE Dot_Style) {
-    if (Xpoint > Paint.Width || Ypoint > Paint.Height) {
+    if (Xpoint >= Paint.Width || Ypoint >= Paint.Height) {
         printf("Paint_DrawPoint Input exceeds the normal display range\r\n");
         return;
     };
@@ -164,6 +157,9 @@ void Paint_DrawX(UWORD X, UWORD Y) {
 
 void Paint_DrawChar(UWORD Xpoint, UWORD Ypoint, const char Acsii_Char, sFONT* Font, UWORD Color_Foreground, UWORD Color_Background) {
     UWORD Page, Column;
+
+    if (Acsii_Char < ' ' || Acsii_Char > '~') // no glyph in the font tables
+        return;
 
     uint32_t Char_Offset = (Acsii_Char - ' ') * Font -> Height * (Font -> Width / 8 + (Font -> Width % 8 ? 1 : 0));
     const unsigned char *ptr = &Font->table[Char_Offset];
